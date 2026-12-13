@@ -394,6 +394,15 @@ import { collectSkeleton, createSkeletonView } from "./skeleton.js";
     var gltfLoader = new GLTFLoader();
     gltfLoader.setMeshoptDecoder(MeshoptDecoder);
     gltfLoader.parse(b64ToBuf(GLB_B64), "", function (gltf) {
+      // 1.3.5.20b: DSTS 游戏模型金属度钳制（与主程序同口径）—— extras.dsts 标记的材质
+      // metallic 钳 0，避免 PBR 下渲染成镀金金属（游戏原 shader 是赛璐璐哑光）
+      gltf.scene.traverse(function (o) {
+        if (!o.isMesh || !o.material) return;
+        var mats = Array.isArray(o.material) ? o.material : [o.material];
+        mats.forEach(function (m) {
+          if (m.userData && m.userData.dsts && m.metalness !== undefined) m.metalness = 0;
+        });
+      });
       root.add(gltf.scene);
       gltf.scene.updateMatrixWorld(true); // 1.2.8: 实测模型包围盒竖直中点（环心用）
       var bb = new THREE.Box3().setFromObject(gltf.scene);

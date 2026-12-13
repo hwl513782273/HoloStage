@@ -901,6 +901,39 @@ import initTinyUSDZNative from "./tinyusdz-glue.js";
       l.setMeshoptDecoder(MeshoptDecoder);
       return l;
     }
+    // 1.3.5.20b: DSTS 游戏模型金属度钳制 —— glTF 规范 metallic 默认 1.0（纯金属），DSTS 管线转
+    // glb 时没写 metallicFactor，PBR 通用渲染下会变成「镀金金属」观感；游戏原 shader 是赛璐璐
+    // 卡通着色（chr_cel）。识别标记=材质 userData 里有 extras.dsts（GLTFLoader 会自动拷入），
+    // 钳 metalness=0 恢复哑光本色。调用时机=GLTF/GLB 载入成功后、交给渲染前；只动带 dsts 标记的材质。
+    // 返回钳制的材质数，>0 表示当前是 DSTS 游戏模型（用于切灯光预设）。
+    function clampDstsMetalness(rootObj) {
+      var hit = 0;
+      rootObj.traverse(function (o) {
+        if (!o.isMesh || !o.material) return;
+        var mats = Array.isArray(o.material) ? o.material : [o.material];
+        mats.forEach(function (m) {
+          if (m.userData && m.userData.dsts && m.metalness !== undefined) {
+            m.metalness = 0;
+            m.envMapIntensity = 0.3; // 1.3.5.20b: 压环境反射，防白毛过曝
+            if (m.emissiveTexture || (m.emissive && m.emissive.r + m.emissive.g + m.emissive.b > 0)) {
+              m.emissiveIntensity = 0.45; // 1.3.5.20b: 火焰等自发光钳半以下，防 bloom 放大成「核爆白」（实测）
+            }
+            hit++;
+          }
+        });
+      });
+      return hit;
+    }
+    // 1.3.5.20b: DSTS 模型灯光预设 —— 金属钳 0 后模型吃满全部灯光会过曝成「核爆白」（实测），
+    // 降到接近游戏赛璐璐观感的总亮度；非 DSTS 模型恢复默认灯。调用时机=载入完成后按 clamp 结果切换。
+    var DSTS_LIGHT_PRESET = { hemi: 0.4, dir: 0.5, amb: 0.15, back: 0.2 };
+    var DEFAULT_LIGHT_PRESET = { hemi: hemiLight.intensity, dir: dirLight.intensity, amb: ambLight.intensity, back: backLight.intensity };
+    function applyLightPreset(p) {
+      hemiLight.intensity = p.hemi;
+      dirLight.intensity = p.dir;
+      ambLight.intensity = p.amb;
+      backLight.intensity = p.back;
+    }
     try {
       switch (kind) {
         case "stl":  new STLLoader().load(enc, function (g) { done(g); }, undefined, fail); break;
@@ -910,7 +943,12 @@ import initTinyUSDZNative from "./tinyusdz-glue.js";
           if (mats) l.setMaterials(mats);
           l.load(enc, function (o) { done(o); }, undefined, fail);
         }); break;
-        case "gltf": makeGLTFLoader().load(enc, function (g) { done(g.scene || g.scenes[0], g.animations); }, undefined, fail); break;
+        case "gltf": makeGLTFLoader().load(enc, function (g) {
+          var obj = g.scene || g.scenes[0];
+          var n = clampDstsMetalness(obj);
+          applyLightPreset(n > 0 ? DSTS_LIGHT_PRESET : DEFAULT_LIGHT_PRESET);
+          done(obj, g.animations);
+        }, undefined, fail); break;
         case "fbx":  new FBXLoader().load(enc, function (o) { done(o, o.animations); }, undefined, fail); break;
         case "mmd":  new MMDLoader().load(enc, function (o) { done(o, o.animations); }, undefined, fail); break;
         case "usdz": loadUSDZ(enc, name, fail, done); break;
@@ -1098,6 +1136,9 @@ import initTinyUSDZNative from "./tinyusdz-glue.js";
   function refreshAtmo() {
     var atmo = (state.render === "full") ? state.atmo : true;
     bloom.strength = atmo ? bloomBase : 0;
+    // 1.3.5.20b: 全彩模式提高 bloom 阈值 —— 阈值 0 是为线框全息风调的（所有亮度都发光），
+    // 套在明亮贴图模型上会把整只模型糊成白光（实测）；全彩只让真正的高亮（火焰/高光）参与辉光。
+    bloom.threshold = (state.render === "full") ? 0.75 : 0.0;
     scene.fog.density = atmo ? 0.055 : 0;
   }
   // 1.3.5.7(b30): 动态线框——线框模式改为给原蒙皮网格挂 wireframe 材质（GPU 蒙皮），
