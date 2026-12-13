@@ -50,6 +50,7 @@ import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js"; // 1.3.5.10: Meshopt 压缩 glb/gltf 必需，调用时机=任何 GLTFLoader 实例创建时
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js"; // 1.3.5.20: 全彩模式 IBL 环境反射，金属 PBR 材质不发黑
+import { createDstsBridge } from "./dstsBridge.js"; // 1.3.5.20c: dsts 游戏 shader 管线桥（ChrCel 赛璐璐/眼睛/描边/火焰）
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { MMDLoader } from "three/examples/jsm/loaders/MMDLoader.js";
 import { MMDAnimationHelper } from "three/examples/jsm/animation/MMDAnimationHelper.js";
@@ -300,6 +301,16 @@ import initTinyUSDZNative from "./tinyusdz-glue.js";
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environmentIntensity = 0.45; // 1.3.5.20: 全量环境反射会过曝（实测发白），压到 0.45 保本色
   pmrem.dispose();
+
+  // 1.3.5.20c: DSTS 游戏 shader 管线桥——ChrCel 的 SH 环境从 HoloStage 灯组合成
+  // （ChrCel 不读场景灯，只读 lightingRig 均匀量）；灯强度变化后要调 relight()
+  var dsts = createDstsBridge({
+    camera: camera,
+    lights: [hemiLight, dirLight, ambLight, backLight],
+    onApplied: function () { applyRender(); },  // 1.3.5.20c: 快照后按当前渲染方式重摆材质（线框换装/chr-cel 分发）
+    beforeSnapshot: function () { applyWireMaterials(false); } // 快照前还原线框换装，快照必须是原始材质
+  });
+  window.__dsts = dsts; // 1.3.5.20c: 诊断暴露（HOLO_JS 取证用，不参与业务逻辑）
 
   /* ---------- 3D 全息环（1.2.7 经典模式）：环心固定在世界中心，随相机透视 ---------- */
   var ring3dGroup = new THREE.Group();
@@ -945,9 +956,12 @@ import initTinyUSDZNative from "./tinyusdz-glue.js";
         }); break;
         case "gltf": makeGLTFLoader().load(enc, function (g) {
           var obj = g.scene || g.scenes[0];
-          var n = clampDstsMetalness(obj);
-          applyLightPreset(n > 0 ? DSTS_LIGHT_PRESET : DEFAULT_LIGHT_PRESET);
+          var nDsts = clampDstsMetalness(obj);
+          applyLightPreset(nDsts > 0 ? DSTS_LIGHT_PRESET : DEFAULT_LIGHT_PRESET);
           done(obj, g.animations);
+          // 1.3.5.20c: 有 dsts 标记（游戏模型）→ 异步跑游戏 shader 载入管线并换装 chr-cel；
+          // 灯强度刚被预切换过，重算 ChrCel 的 SH 环境均匀量
+          if (nDsts > 0) { dsts.relight(); dsts.attach(g); }
         }, undefined, fail); break;
         case "fbx":  new FBXLoader().load(enc, function (o) { done(o, o.animations); }, undefined, fail); break;
         case "mmd":  new MMDLoader().load(enc, function (o) { done(o, o.animations); }, undefined, fail); break;
@@ -1136,9 +1150,12 @@ import initTinyUSDZNative from "./tinyusdz-glue.js";
   function refreshAtmo() {
     var atmo = (state.render === "full") ? state.atmo : true;
     bloom.strength = atmo ? bloomBase : 0;
-    // 1.3.5.20b: 全彩模式提高 bloom 阈值 —— 阈值 0 是为线框全息风调的（所有亮度都发光），
-    // 套在明亮贴图模型上会把整只模型糊成白光（实测）；全彩只让真正的高亮（火焰/高光）参与辉光。
-    bloom.threshold = (state.render === "full") ? 0.75 : 0.0;
+    // 1.3.5.20c: bloom 阈值分档——
+    //   线框：0（全息风，所有亮度都发光）；
+    //   全彩 PBR：0.75（只让高光/自发光参与辉光）；
+    //   全彩 chr-cel（游戏 shader）：1.0——dsts-viewer 的 bloom 只做火焰选择性辉光，
+    //   模型本体无 bloom；chr-cel 输出 gamma 空间亮色，阈值低了整只模型糊成白光（实测）。
+    bloom.threshold = (state.render === "full") ? (dsts.active() ? 1.0 : 0.75) : 0.0;
     scene.fog.density = atmo ? 0.055 : 0;
   }
   // 1.3.5.7(b30): 动态线框——线框模式改为给原蒙皮网格挂 wireframe 材质（GPU 蒙皮），
@@ -1177,7 +1194,17 @@ import initTinyUSDZNative from "./tinyusdz-glue.js";
     var dyn = wire && state.mode !== "edges";
     wireGroup.visible = wire && !dyn;       // 动态线框时隐藏静态层（避免双线叠加）
     fullGroup.visible = (state.render === "full") || dyn; // 仅全彩/动态线框显示；硬边模式保持纯静态线
-    applyWireMaterials(dyn);
+    // 1.3.5.20c: DSTS 游戏 shader 模式切换顺序有讲究——
+    //   线框：先 setMode('none') 还原原始材质（manager 快照恢复），再挂 dynWireMat；
+    //   全彩：先 applyWireMaterials(false) 还原被线框换走的材质，再 setMode('chr-cel') 换装游戏 shader。
+    //   反了会被 manager 的快照恢复/origMats 恢复互相覆盖。
+    if (wire) {
+      dsts.setMode("none");
+      applyWireMaterials(dyn);
+    } else {
+      applyWireMaterials(false);
+      dsts.setMode("chr-cel");
+    }
     $("wireOnly").style.display = (state.render === "wire") ? "" : "none";
     $("fullOnly").style.display = (state.render === "full") ? "" : "none";
     refreshAtmo();
@@ -3331,6 +3358,7 @@ import initTinyUSDZNative from "./tinyusdz-glue.js";
     // 1.3.0：PMX 走 MMDAnimationHelper，内部按 mixer → IK/grant → physics 顺序推进
     if (mmdHelper) { if (!anim.scrubbing) mmdHelper.update(dt); }
     else if (mixer && !anim.scrubbing) mixer.update(dt);
+    dsts.tick(dt); // 1.3.5.20c: dsts 游戏 shader 每帧推进（fireClock 纹理动画 + UV 滚动/材质曲线）
     if (mixer && animAction && !anim.scrubbing) {
       var clip = animClips[animClipIdx];
       var p = clip.duration ? Math.min(1, animAction.time / clip.duration) : 0;

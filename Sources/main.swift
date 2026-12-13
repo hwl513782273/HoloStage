@@ -658,8 +658,11 @@ extension AppDelegate: WKNavigationDelegate {
         }
         // 调试钩子（1.3.5.1）：HOLO_JS=任意 JS → 载入后 1s 在页面里执行，结果打印到 stdout。
         // 只用于黑盒取证（如切渲染模式），不参与业务逻辑，删掉不影响功能。
+        // 1.3.5.20c: HOLO_JS_DELAY 可调执行延时（秒）——dsts 管线 attach 是异步的，
+        // 1s 时还没接管完材质，取证要等它跑完再读。
         if let js = ProcessInfo.processInfo.environment["HOLO_JS"] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            let jsDelay = ProcessInfo.processInfo.environment["HOLO_JS_DELAY"].flatMap(Double.init) ?? 1.0
+            DispatchQueue.main.asyncAfter(deadline: .now() + jsDelay) { [weak self] in
                 self?.webView.evaluateJavaScript(js) { res, err in
                     if let err { print("[HOLO-JS] ERR \(err)") }
                     else { print("[HOLO-JS] \(res as? String ?? "ok")") }
