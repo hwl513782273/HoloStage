@@ -13,6 +13,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js"; // 1.3.5.10: Meshopt 压缩 glb 必需，调用时机=导出查看页解析 GLB 前
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js"; // 1.3.5.20: 全彩 IBL 环境反射，金属 PBR 材质不发黑（与主程序同口径）
 import { buildRingSVG } from "./rings.js";
 import { drawRingCanvas, ring3dSpin, RING3D_SIZE } from "./rings3d.js";
 import { createBackgroundLayer } from "./bgfx.js";
@@ -370,6 +371,13 @@ import { collectSkeleton, createSkeletonView } from "./skeleton.js";
   var ambLight = new THREE.AmbientLight(0xffffff, 0.55);
   var backLight = new THREE.DirectionalLight(0xdde8ff, 0.8); backLight.position.set(-2, 1.5, -3);
   scene.add(hemiLight); scene.add(dirLight); scene.add(ambLight); scene.add(backLight);
+
+  // 1.3.5.20: 全彩 IBL 环境反射（与主程序同口径）—— glTF metallic 默认 1.0 的金属材质
+  // 没有 scene.environment 会渲染成纯黑；RoomEnvironment + PMREM 生成一次常驻。
+  var pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.45; // 1.3.5.20: 全量环境反射会过曝（实测发白），压到 0.45 保本色
+  pmrem.dispose();
 
   /* ---------- 模型 ---------- */
   var root = new THREE.Group();

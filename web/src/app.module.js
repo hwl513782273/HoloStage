@@ -49,6 +49,7 @@ import { DDSLoader } from "three/examples/jsm/loaders/DDSLoader.js";   // 1.3.5.
 import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js"; // 1.3.5.10: Meshopt 压缩 glb/gltf 必需，调用时机=任何 GLTFLoader 实例创建时
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js"; // 1.3.5.20: 全彩模式 IBL 环境反射，金属 PBR 材质不发黑
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { MMDLoader } from "three/examples/jsm/loaders/MMDLoader.js";
 import { MMDAnimationHelper } from "three/examples/jsm/animation/MMDAnimationHelper.js";
@@ -291,6 +292,14 @@ import initTinyUSDZNative from "./tinyusdz-glue.js";
   var backLight = new THREE.DirectionalLight(0xdde8ff, 0.8); // 背光：避免金属 PBR 材质背光面全黑
   backLight.position.set(-2, 1.5, -3);
   scene.add(hemiLight); scene.add(dirLight); scene.add(ambLight); scene.add(backLight);
+
+  // 1.3.5.20: 全彩模式环境反射（IBL）—— glTF 规范 metallic 默认 1.0（纯金属），颜色几乎全部来自
+  // 环境反射，灯照不亮；没有 scene.environment 时金属材质渲染成纯黑（DSTS 转 glb 的 Kyubimon 实测）。
+  // RoomEnvironment + PMREM 生成一次常驻；线框 LineBasicMaterial / GridHelper 不受环境影响。
+  var pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.45; // 1.3.5.20: 全量环境反射会过曝（实测发白），压到 0.45 保本色
+  pmrem.dispose();
 
   /* ---------- 3D 全息环（1.2.7 经典模式）：环心固定在世界中心，随相机透视 ---------- */
   var ring3dGroup = new THREE.Group();
