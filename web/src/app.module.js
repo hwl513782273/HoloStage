@@ -48,6 +48,7 @@ import { TGALoader } from "three/examples/jsm/loaders/TGALoader.js";   // 1.3.5.
 import { DDSLoader } from "three/examples/jsm/loaders/DDSLoader.js";   // 1.3.5.2: Masters 包 .dds 贴图
 import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js"; // 1.3.5.10: Meshopt 压缩 glb/gltf 必需，调用时机=任何 GLTFLoader 实例创建时
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { MMDLoader } from "three/examples/jsm/loaders/MMDLoader.js";
 import { MMDAnimationHelper } from "three/examples/jsm/animation/MMDAnimationHelper.js";
@@ -884,6 +885,13 @@ import initTinyUSDZNative from "./tinyusdz-glue.js";
       statusEl.textContent = name.toUpperCase() + " — " + res.tris.toLocaleString() + " TRIS — " + res.segs.toLocaleString() + " WIREFRAME SEGS" + animNote;
     }
     function fail(err) { showError("载入失败: " + (err && err.message ? err.message : err)); }
+    // 1.3.5.10: 统一 GLTF/GLB 加载入口 —— 注册 MeshoptDecoder 支持 EXT_meshopt_compression 压缩模型，
+    // 调用时机=所有 gltf/glb 导入路径；不注册时加载 Meshopt 模型会报 setMeshoptDecoder 错误
+    function makeGLTFLoader() {
+      var l = new GLTFLoader();
+      l.setMeshoptDecoder(MeshoptDecoder);
+      return l;
+    }
     try {
       switch (kind) {
         case "stl":  new STLLoader().load(enc, function (g) { done(g); }, undefined, fail); break;
@@ -893,7 +901,7 @@ import initTinyUSDZNative from "./tinyusdz-glue.js";
           if (mats) l.setMaterials(mats);
           l.load(enc, function (o) { done(o); }, undefined, fail);
         }); break;
-        case "gltf": new GLTFLoader().load(enc, function (g) { done(g.scene || g.scenes[0], g.animations); }, undefined, fail); break;
+        case "gltf": makeGLTFLoader().load(enc, function (g) { done(g.scene || g.scenes[0], g.animations); }, undefined, fail); break;
         case "fbx":  new FBXLoader().load(enc, function (o) { done(o, o.animations); }, undefined, fail); break;
         case "mmd":  new MMDLoader().load(enc, function (o) { done(o, o.animations); }, undefined, fail); break;
         case "usdz": loadUSDZ(enc, name, fail, done); break;

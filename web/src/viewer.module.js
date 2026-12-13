@@ -12,6 +12,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js"; // 1.3.5.10: Meshopt 压缩 glb 必需，调用时机=导出查看页解析 GLB 前
 import { buildRingSVG } from "./rings.js";
 import { drawRingCanvas, ring3dSpin, RING3D_SIZE } from "./rings3d.js";
 import { createBackgroundLayer } from "./bgfx.js";
@@ -381,7 +382,10 @@ import { collectSkeleton, createSkeletonView } from "./skeleton.js";
     return buf.buffer;
   }
   if (GLB_B64) {
-    new GLTFLoader().parse(b64ToBuf(GLB_B64), "", function (gltf) {
+    // 1.3.5.10: 注册 MeshoptDecoder，支持 Meshopt 压缩模型的导出回放（与主程序同口径）
+    var gltfLoader = new GLTFLoader();
+    gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+    gltfLoader.parse(b64ToBuf(GLB_B64), "", function (gltf) {
       root.add(gltf.scene);
       gltf.scene.updateMatrixWorld(true); // 1.2.8: 实测模型包围盒竖直中点（环心用）
       var bb = new THREE.Box3().setFromObject(gltf.scene);
